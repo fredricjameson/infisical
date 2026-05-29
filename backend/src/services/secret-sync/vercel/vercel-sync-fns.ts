@@ -126,25 +126,27 @@ const getVercelSecrets = async (secretSync: TVercelSyncWithCredentials): Promise
   }
 
   const filteredSecrets = secrets.filter((secret) => {
+    // Custom (non-default) environments are matched purely by their environment id.
     if (!isVercelDefaultEnvType(destinationConfig.env)) {
-      if (secret.customEnvironmentIds?.includes(destinationConfig.env)) {
-        return true;
-      }
+      return Boolean(secret.customEnvironmentIds?.includes(destinationConfig.env));
+    }
+
+    if (!secret.target.includes(destinationConfig.env)) {
       return false;
     }
-    if (secret.target.includes(destinationConfig.env)) {
-      // If it's preview environment with a branch specified
-      if (
-        destinationConfig.env === VercelEnvironmentType.Preview &&
-        destinationConfig.branch &&
-        secret.gitBranch &&
-        secret.gitBranch !== destinationConfig.branch
-      ) {
-        return false;
-      }
-      return true;
+
+    // Preview env vars are further scoped by git branch. A branch-specific record and a
+    // general (branch-agnostic) record can share the same key but are distinct records in
+    // Vercel, so a sync must only match records belonging to its own branch scope:
+    //   - branch configured    -> match only the record for that exact branch
+    //   - no branch configured  -> match only the general, branch-agnostic record
+    // Matching across scopes causes the wrong record to shadow the one we own, so we either
+    // silently skip creating our record or overwrite a record that belongs to another sync.
+    if (destinationConfig.env === VercelEnvironmentType.Preview) {
+      return destinationConfig.branch ? secret.gitBranch === destinationConfig.branch : !secret.gitBranch;
     }
-    return false;
+
+    return true;
   });
 
   // For secrets of type "encrypted", we need to get their decrypted value
